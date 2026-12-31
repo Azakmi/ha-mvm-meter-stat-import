@@ -123,35 +123,16 @@ exported energy in the Energy dashboard. When an annual rollover is configured,
 its statistics account for that yearly cycle. Otherwise, each statistic retains
 the reported signed balance value.
 
-## Energy costs from yearly saldo
+## Energy pricing
 
-Configure the export price and both import rates in the integration's
-**Configure** options. Home Assistant's configured currency is used for the
-cost statistics. For each meter with yearly saldo readings, the integration
-publishes `Yearly saldo import cost` and
-`Yearly saldo export compensation` statistics.
-
-In **Settings → Dashboards → Energy**, add the meter's imported energy statistic
-and select its `Yearly saldo import cost` as the cost statistic. Add the
-corresponding exported energy statistic and select
-`Yearly saldo export compensation` as its compensation statistic. Keep daily
-and 15-minute energy readings separate as described above, and do not configure
-price-based costs in addition to these direct statistics. Home Assistant uses
-the supplied cost and compensation statistics instead of generating additional
-price-based costs.
-
-The statistics calculate the current financial amount from the meter's signed
-yearly saldo: positive saldo is charged at the first import rate up to 2,523
-kWh and at the second rate above that threshold; negative saldo earns a credit
-at the export rate. As the signed balance changes, the cost and compensation
-statistics adjust accordingly, including when the balance crosses zero. When
-an annual rollover date is configured during setup, each new cycle starts a
-new saldo calculation while Energy totals retain the prior cycles. Corrections
-and reimported reports recalculate the affected statistics.
-
-The integration does not add fixed charges. Configure any standing or fixed
-charges in the Energy dashboard's settings so they are included once in the
-native Energy cost summary.
+This integration imports energy and yearly net-balance statistics; it does not
+estimate bills or calculate cost and compensation statistics. Configure
+electricity pricing and any fixed charges in **Settings → Dashboards → Energy**.
+The Energy dashboard applies its configured prices to the energy statistics
+selected there. The yearly net-balance (`Szaldó`) statistic remains available
+for reference, but is not treated as an Energy price or as a bill estimate.
+Home Assistant's pricing does not necessarily reproduce MVM's annual saldo
+netting or tiered settlement.
 
 ## Overlapping reports
 

@@ -8,13 +8,9 @@ from pathlib import Path
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry
 
 from .const import (
     CONF_DIRECTORY,
-    CONF_EXPORT_PRICE,
-    CONF_IMPORT_PRICE_ABOVE_THRESHOLD,
-    CONF_IMPORT_PRICE_FIRST_TIER,
     CONF_ROLLOVER_DAY,
     CONF_ROLLOVER_MONTH,
     DOMAIN,
@@ -26,11 +22,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure a folder containing MVM smart meter CSV reports."""
 
     VERSION = 3
-
-    @staticmethod
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowHandler:
-        """Return the flow for configuring electricity tariffs."""
-        return OptionsFlowHandler()
 
     async def async_step_user(
         self, user_input: dict | None = None
@@ -89,33 +80,4 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
-        )
-
-
-class OptionsFlowHandler(config_entries.OptionsFlow):
-    """Configure the rates used for yearly saldo statistics."""
-
-    async def async_step_init(
-        self, user_input: dict | None = None
-    ) -> config_entries.FlowResult:
-        """Show the tariff options form."""
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
-        current = {**self.config_entry.data, **self.config_entry.options}
-        schema = {}
-        for key in (
-            CONF_EXPORT_PRICE,
-            CONF_IMPORT_PRICE_FIRST_TIER,
-            CONF_IMPORT_PRICE_ABOVE_THRESHOLD,
-        ):
-            marker = (
-                vol.Required(key, default=current[key])
-                if key in current
-                else vol.Required(key)
-            )
-            schema[marker] = vol.All(vol.Coerce(float), vol.Range(min=0))
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(schema),
         )

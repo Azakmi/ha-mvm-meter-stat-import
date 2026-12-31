@@ -20,19 +20,6 @@
       "already_configured": "This report folder is already configured."
     }
   },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Yearly saldo Energy rates",
-        "description": "Set the import and export rates used for yearly saldo cost statistics. Monetary statistics use Home Assistant's configured currency. Configure fixed charges in Energy settings.",
-        "data": {
-          "export_price": "Export price per kWh",
-          "import_price_first_tier": "Import price per kWh up to 2,523 kWh",
-          "import_price_above_threshold": "Import price per kWh above 2,523 kWh"
-        }
-      }
-    }
-  },
   "entity": {
     "sensor": {
       "import_status": {

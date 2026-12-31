@@ -16,7 +16,6 @@ from .const import (
     DIRECTION_EXPORT,
     DIRECTION_IMPORT,
     DIRECTION_NET,
-    IMPORT_PRICE_THRESHOLD_KWH,
     SERIES_KEYS,
 )
 
@@ -326,81 +325,6 @@ def build_statistics(
         total += energy
         points.append({"start": start, "state": float(total), "sum": float(total)})
     return points
-
-
-def build_saldo_cost_statistics(
-    readings: tuple[MeterReading, ...],
-    *,
-    export_price: Decimal,
-    import_price_first_tier: Decimal,
-    import_price_above_threshold: Decimal,
-    rollover_month: int | None = None,
-    rollover_day: int | None = None,
-) -> tuple[list[dict[str, datetime | float]], list[dict[str, datetime | float]]]:
-    """Convert signed yearly balances to cumulative import cost and compensation."""
-    import_points: list[dict[str, datetime | float]] = []
-    export_points: list[dict[str, datetime | float]] = []
-    import_sum = Decimal(0)
-    export_sum = Decimal(0)
-    previous_import: Decimal | None = None
-    previous_export: Decimal | None = None
-    previous_cycle: int | None = None
-
-    for reading in readings:
-        if reading.value < 0:
-            import_cost = Decimal(0)
-            export_compensation = -reading.value * export_price
-        else:
-            first_tier = min(
-                reading.value, Decimal(IMPORT_PRICE_THRESHOLD_KWH)
-            )
-            above_tier = max(
-                reading.value - IMPORT_PRICE_THRESHOLD_KWH, Decimal(0)
-            )
-            import_cost = (
-                first_tier * import_price_first_tier
-                + above_tier * import_price_above_threshold
-            )
-            export_compensation = Decimal(0)
-
-        cycle = None
-        if rollover_month is not None and rollover_day is not None:
-            cycle = reading.timestamp.year
-            if (reading.timestamp.month, reading.timestamp.day) < (
-                rollover_month,
-                rollover_day,
-            ):
-                cycle -= 1
-        if previous_import is None:
-            import_sum = import_cost
-            export_sum = export_compensation
-        elif cycle is not None and cycle != previous_cycle:
-            import_sum += import_cost
-            export_sum += export_compensation
-        else:
-            assert previous_export is not None
-            import_sum += import_cost - previous_import
-            export_sum += export_compensation - previous_export
-
-        import_points.append(
-            {
-                "start": reading.timestamp,
-                "state": float(import_cost),
-                "sum": float(import_sum),
-            }
-        )
-        export_points.append(
-            {
-                "start": reading.timestamp,
-                "state": float(export_compensation),
-                "sum": float(export_sum),
-            }
-        )
-        previous_import = import_cost
-        previous_export = export_compensation
-        previous_cycle = cycle
-
-    return import_points, export_points
 
 
 def interval_cumulative(readings: tuple[MeterReading, ...]) -> Decimal | None:
