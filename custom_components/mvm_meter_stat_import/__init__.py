@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 
 from homeassistant.components.recorder.models import (
     StatisticMeanType,
@@ -15,14 +17,19 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .const import (
     CONF_DIRECTORY,
+    CONF_EXPORT_PRICE,
+    CONF_IMPORT_PRICE_ABOVE_THRESHOLD,
+    CONF_IMPORT_PRICE_FIRST_TIER,
     CONF_ROLLOVER_DAY,
     CONF_ROLLOVER_MONTH,
+    COST_STATISTIC_NAMES,
     DATASET_DAILY,
     DIRECTION_NET,
     DOMAIN,
@@ -31,7 +38,13 @@ from .const import (
     STATISTIC_NAMES,
     UPDATE_INTERVAL,
 )
-from .importer import ReportData, ReportError, build_statistics, load_reports
+from .importer import (
+    ReportData,
+    ReportError,
+    build_saldo_cost_statistics,
+    build_statistics,
+    load_reports,
+)
 
 _LOGGER = logging.getLogger(__name__)
 MvmConfigEntry = ConfigEntry[DataUpdateCoordinator[ReportData]]
@@ -62,7 +75,16 @@ class MvmMeterCoordinator(DataUpdateCoordinator[ReportData]):
         except ReportError as err:
             raise UpdateFailed(str(err)) from err
 
-        if data.signature != self._signature:
+        try:
+            tariff_values = _tariff_values(self.entry.options)
+        except ValueError as err:
+            raise UpdateFailed(str(err)) from err
+        signature = (
+            data.signature,
+            tariff_values,
+            self.hass.config.currency,
+        )
+        if signature != self._signature:
             try:
                 for meter in data.meters.values():
                     for key in SERIES_KEYS:
@@ -89,13 +111,48 @@ class MvmMeterCoordinator(DataUpdateCoordinator[ReportData]):
                                 rollover_day=self.entry.data.get(CONF_ROLLOVER_DAY),
                             ),
                         )
+                    if tariff_values is not None:
+                        import_cost, export_compensation = (
+                            build_saldo_cost_statistics(
+                                meter.series[f"{DATASET_DAILY}_{DIRECTION_NET}"],
+                                **tariff_values,
+                                rollover_month=self.entry.data.get(
+                                    CONF_ROLLOVER_MONTH
+                                ),
+                                rollover_day=self.entry.data.get(CONF_ROLLOVER_DAY),
+                            )
+                        )
+                        for key, statistics in zip(
+                            COST_STATISTIC_NAMES,
+                            (import_cost, export_compensation),
+                            strict=True,
+                        ):
+                            if not statistics:
+                                continue
+                            metadata: StatisticMetaData = {
+                                "mean_type": StatisticMeanType.NONE,
+                                "has_sum": True,
+                                "name": (
+                                    f"{meter.meter_id} "
+                                    f"{COST_STATISTIC_NAMES[key]}"
+                                ),
+                                "source": DOMAIN,
+                                "statistic_id": f"{DOMAIN}:{meter.meter_id}_{key}",
+                                "unit_class": None,
+                                "unit_of_measurement": self.hass.config.currency,
+                            }
+                            async_add_external_statistics(
+                                self.hass,
+                                metadata,
+                                statistics,
+                            )
             except (HomeAssistantError, ValueError) as err:
                 _LOGGER.exception("Unable to import MVM meter statistics")
                 raise UpdateFailed(
                     f"Unable to import meter statistics: {err}"
                 ) from err
 
-            self._signature = data.signature
+            self._signature = signature
         self.last_successful_refresh = dt_util.utcnow()
         return data
 
@@ -127,15 +184,57 @@ async def async_reload_entry(hass: HomeAssistant, entry: MvmConfigEntry) -> None
 async def async_migrate_entry(
     hass: HomeAssistant, entry: ConfigEntry[DataUpdateCoordinator[ReportData]]
 ) -> bool:
-    """Migrate existing entries to folder-based uniqueness."""
+    """Migrate entries and remove the obsolete standalone bill estimate."""
     if entry.version != 1:
-        return False
+        if entry.version != 2:
+            return False
+    else:
+        directory = Path(entry.data[CONF_DIRECTORY]).expanduser().resolve()
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=directory.as_posix(),
+            title=f"MVM reports ({directory.name})",
+            version=2,
+        )
 
-    directory = Path(entry.data[CONF_DIRECTORY]).expanduser().resolve()
+    options = {
+        key: value
+        for key, value in entry.options.items()
+        if key
+        not in {
+            "monthly_fixed_cost",
+            "currency",
+        }
+    }
+    registry = er.async_get(hass)
+    for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registry_entry.unique_id.endswith("_estimated_yearly_electricity_bill"):
+            registry.async_remove(registry_entry.entity_id)
     hass.config_entries.async_update_entry(
         entry,
-        unique_id=directory.as_posix(),
-        title=f"MVM reports ({directory.name})",
-        version=2,
+        options=options,
+        version=3,
     )
     return True
+
+
+def _tariff_values(options: dict[str, Any]) -> dict[str, Decimal] | None:
+    """Return configured non-negative saldo tariff rates, if all are present."""
+    keys = (
+        CONF_EXPORT_PRICE,
+        CONF_IMPORT_PRICE_FIRST_TIER,
+        CONF_IMPORT_PRICE_ABOVE_THRESHOLD,
+    )
+    if not all(key in options for key in keys):
+        return None
+    try:
+        values = {key: Decimal(str(options[key])) for key in keys}
+    except (InvalidOperation, TypeError, ValueError) as err:
+        raise ValueError("Invalid MVM saldo tariff rates") from err
+    if any(not value.is_finite() or value < 0 for value in values.values()):
+        raise ValueError("MVM saldo tariff rates must be finite and non-negative")
+    return {
+        "export_price": values[CONF_EXPORT_PRICE],
+        "import_price_first_tier": values[CONF_IMPORT_PRICE_FIRST_TIER],
+        "import_price_above_threshold": values[CONF_IMPORT_PRICE_ABOVE_THRESHOLD],
+    }
