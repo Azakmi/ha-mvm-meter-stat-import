@@ -337,3 +337,24 @@ def interval_cumulative(readings: tuple[MeterReading, ...]) -> Decimal | None:
 def latest_value(readings: tuple[MeterReading, ...]) -> Decimal | None:
     """Return the latest reading value."""
     return readings[-1].value if readings else None
+
+
+def build_interval_power_history(
+    imported: tuple[MeterReading, ...],
+    exported: tuple[MeterReading, ...],
+) -> list[dict[str, str | float | None]]:
+    """Convert interval energy readings to separate average-power series."""
+    points: dict[datetime, dict[str, str | float | None]] = {}
+    for direction, readings in (("import_kw", imported), ("export_kw", exported)):
+        for reading in readings:
+            timestamp = reading.timestamp.astimezone(UTC)
+            point = points.setdefault(
+                timestamp,
+                {
+                    "timestamp": timestamp.isoformat(),
+                    "import_kw": None,
+                    "export_kw": None,
+                },
+            )
+            point[direction] = float(reading.value * 4)
+    return [points[timestamp] for timestamp in sorted(points)]

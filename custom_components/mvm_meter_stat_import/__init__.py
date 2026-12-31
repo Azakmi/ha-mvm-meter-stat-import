@@ -6,6 +6,8 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from homeassistant.components import panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.recorder.models import (
     StatisticMeanType,
     StatisticMetaData,
@@ -16,6 +18,7 @@ from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
@@ -33,9 +36,32 @@ from .const import (
     UPDATE_INTERVAL,
 )
 from .importer import ReportData, ReportError, build_statistics, load_reports
+from .websocket import websocket_api_history
 
 _LOGGER = logging.getLogger(__name__)
 MvmConfigEntry = ConfigEntry[DataUpdateCoordinator[ReportData]]
+_PANEL_PATH = "mvm-power-history"
+_PANEL_STATIC_PATH = f"/{DOMAIN}"
+_PANEL_JS = Path(__file__).with_name("history-panel.js")
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the authenticated historical power panel."""
+    hass.data.setdefault(DOMAIN, {})
+    websocket_api.async_register_command(hass, websocket_api_history)
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(_PANEL_STATIC_PATH, str(_PANEL_JS), cache_headers=False)]
+    )
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=_PANEL_PATH,
+        webcomponent_name="mvm-power-history-panel",
+        sidebar_title="Power history",
+        sidebar_icon="mdi:chart-line",
+        module_url=f"{_PANEL_STATIC_PATH}/history-panel.js",
+        handle_safe_area=True,
+    )
+    return True
 
 
 class MvmMeterCoordinator(DataUpdateCoordinator[ReportData]):
@@ -111,12 +137,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MvmConfigEntry) -> bool:
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MvmConfigEntry) -> bool:
     """Unload the integration platforms."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    return unloaded
 
 
 async def async_migrate_entry(

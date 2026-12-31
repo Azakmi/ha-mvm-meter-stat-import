@@ -123,6 +123,20 @@ exported energy in the Energy dashboard. When an annual rollover is configured,
 its statistics account for that yearly cycle. Otherwise, each statistic retains
 the reported signed balance value.
 
+## Historical power
+
+The **Power history** sidebar panel plots average import and export power from
+the reconciled 15-minute readings. Each interval's energy in kWh is multiplied
+by four to show its average power in kW. Choose a meter and UTC date range to
+inspect its history. Missing intervals remain gaps in the chart, and import
+and export are displayed as separate lines. The panel uses Home Assistant's
+authenticated WebSocket connection and does not add an import-time power
+sensor.
+
+The panel reads the current reconciled CSV data, so historical power is
+available only while the source CSV reports remain in the configured folder.
+This chart is separate from the Energy dashboard's hourly statistics.
+
 ## Energy pricing
 
 This integration imports energy and yearly net-balance statistics; it does not

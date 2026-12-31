@@ -1,15 +1,16 @@
 """Tests for parsing and reconciling MVM meter reports."""
 
 import csv
-from datetime import UTC
-from decimal import Decimal
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from datetime import UTC
+from decimal import Decimal
+from pathlib import Path
 
 from custom_components.mvm_meter_stat_import.importer import (
     ReportError,
+    build_interval_power_history,
     build_statistics,
     load_reports,
 )
@@ -116,6 +117,43 @@ class ReportImporterTests(unittest.TestCase):
             self.assertEqual(len(stats), 2)
             self.assertEqual(stats[0]["sum"], 0.3)
             self.assertEqual(stats[1]["sum"], 0.6)
+
+    def test_interval_power_history_keeps_directions_and_utc_timestamps(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            _write_report(
+                directory,
+                "intervals.csv",
+                [
+                    ("2026. 11. 01. 10:00", "Vételezett", "0.15"),
+                    ("2026. 11. 01. 10:00", "Visszatáplált", "0.05"),
+                    ("2026. 11. 01. 10:30", "Vételezett", "0.3"),
+                ],
+                1_000_000_000,
+            )
+
+            series = load_reports(directory, "Europe/Budapest").meters[
+                "0000000000000000"
+            ].series
+            history = build_interval_power_history(
+                series["interval_import"], series["interval_export"]
+            )
+
+            self.assertEqual(
+                history,
+                [
+                    {
+                        "timestamp": "2026-11-01T09:00:00+00:00",
+                        "import_kw": 0.6,
+                        "export_kw": 0.2,
+                    },
+                    {
+                        "timestamp": "2026-11-01T09:30:00+00:00",
+                        "import_kw": 1.2,
+                        "export_kw": None,
+                    },
+                ],
+            )
 
     def test_interval_net_rows_are_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
